@@ -18,6 +18,13 @@ const DAY0 = new Date(); DAY0.setHours(0, 0, 0, 0);
 const T0 = +DAY0, T1 = T0 + 24 * 3600 * 1000;
 const todayStart = ev => { const t = +new Date(ev.s); return t >= T0 && t < T1 ? 0 : 1; };
 const evSort = (a, b) => (b.pv ? 1 : 0) - (a.pv ? 1 : 0) || todayStart(a) - todayStart(b) || +new Date(b.s) - +new Date(a.s);
+// 主列表顺序：前瞻 → 已开始（今天开的在前、新的在前）→ 即将开始（近的在前）
+const mainSort = (a, b) => {
+  const live = e => +new Date(e.s) <= NOW;
+  return (b.pv ? 1 : 0) - (a.pv ? 1 : 0)
+    || (live(b) ? 1 : 0) - (live(a) ? 1 : 0)
+    || (live(a) ? todayStart(a) - todayStart(b) || +new Date(b.s) - +new Date(a.s) : +new Date(a.s) - +new Date(b.s));
+};
 const DISCOVER = !process.argv.includes('--no-discover');
 const AUTO_ONLY = process.argv.includes('--auto-only');
 const OUT_ARG = process.argv.indexOf('--out');
@@ -208,6 +215,153 @@ async function saveCover(ev) {  const hash = crypto.createHash('sha1').update(ev
   }
 }
 
+// ---------- SRA 公共 API ----------
+// https://starrailassistant.top/api/v1/activity/{game}.json —— 第三方维护的活动时间表，
+// 覆盖原神/星铁/绝区零/鸣潮/终末地，含开始结束时间、简介和封面，免费无 key。
+// 作用：补 B 站正文里没有的日期（原神尤其明显）、校正与官方不一致的时间；卡池不在其中。
+const SRA_GAME = { genshin: 'ys', starrail: 'sr', zzz: 'zzz', wuwa: 'ww', endfield: 'end' };
+// 常驻轮换玩法不是限时活动，不往页面里塞
+const SRA_SKIP = /(混沌回忆|虚构叙事|末日幻影|位面分裂|历战余响|差分宇宙|模拟宇宙|仲裁|跃迁|唤取|卡池|寻访|充值|礼包)/;
+
+const sraTime = s => new Date(/[zZ]$|[+-]\d{2}:?\d{2}$/.test(s) ? s : s + '+08:00');
+
+async function loadSRA(g) {
+  const id = SRA_GAME[g.id];
+  if (!id) return null;
+  const cacheFile = path.join(CACHE_DIR, `sra-${g.id}.json`);
+  if (DISCOVER) {
+    try {
+      const r = await fetch(`https://starrailassistant.top/api/v1/activity/${id}.json`, {
+        headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(20000),
+      });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      if (!Array.isArray(j.activities)) throw new Error('bad payload');
+      fs.writeFileSync(cacheFile, JSON.stringify({ at: new Date().toISOString(), ...j }, null, 1));
+      return j;
+    } catch (e) {
+      console.warn(`  ${g.name}: SRA 接口失败（${e.message}），用上次缓存`);
+    }
+  }
+  if (fs.existsSync(cacheFile)) return JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+  return null;
+}
+
+const cleanDesc = s => String(s || '')
+  .replace(/参与条件[:：][^。]*。?/g, '')
+  .replace(/\s+/g, ' ')
+  .trim()
+  .slice(0, 80);
+
+// 把 SRA 条目并进 allEvents：时间相近的同名活动只校正时间，其余按新活动追加
+function mergeSRA(j, g, allEvents) {
+  const added = [], fixed = [];
+  for (const a of j.activities || []) {
+    const title = String(a.name || '').trim();
+    if (!title || title.length < 2 || SRA_SKIP.test(title) || SRA_SKIP.test(String(a.kind || ''))) continue;
+    const s = +sraTime(a.startTime), e = +sraTime(a.endTime);
+    if (!s || !e || Number.isNaN(s) || Number.isNaN(e) || e <= s || e - s > 60 * 864e5) continue;
+    if (e < NOW - 3 * 864e5 || s > NOW + 35 * 864e5) continue;
+    const n = norm(title);
+    // 来源之间常有一个字的差异（未/为），视为同一活动并把标题改成 SRA 的官方写法
+    const near = (x, y) => x.length === y.length && x.length > 3 && [...x].filter((c, i) => c !== y[i]).length === 1;
+    const hit = allEvents.find(x => x.game === g.id
+      && Math.abs(+new Date(x.s) - s) < 12 * 864e5
+      && (norm(x.title) === n || (n.length >= 3 && (norm(x.title).includes(n) || n.includes(norm(x.title)))) || near(norm(x.title), n)));
+    if (hit) {
+      if (hit.title !== title && near(norm(hit.title), n)) {
+        console.log(`  ~ 更正标题 ${g.name}：${hit.title} → ${title}`);
+        hit.title = title;
+      }
+      if (Math.abs(+new Date(hit.s) - s) > 3600e3 || Math.abs(+new Date(hit.e) - e) > 3600e3) {
+        fixed.push({ title, from: [hit.s, hit.e], to: [iso(s), iso(e)] });
+        hit.s = iso(s); hit.e = iso(e);
+      }
+      continue;
+    }
+    added.push({
+      game: g.id, title, s: iso(s), e: iso(e), desc: cleanDesc(a.description) || '由 SRA 活动时间表补充。',
+      cover: a.cover || '', fallback: j.cover || '', sra: true, auto: true,
+    });
+  }
+  return { added, fixed };
+}
+
+const xmlEsc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
+
+// 没有官方封面时，用版本主视觉做「模糊底 + 活动名」占位卡，避免多张卡复用同一张图
+async function sraPlaceholder(ev, accent, fallback) {
+  const hash = crypto.createHash('sha1').update('ph2' + ev.game + ev.title + (fallback || '')).digest('hex').slice(0, 10);
+  const file = `sra-${ev.game}-ph-${hash}.webp`;
+  const dest = path.join(ASSETS, file);
+  if (fs.existsSync(dest)) return 'assets/' + file;
+  const title = xmlEsc(ev.title).length > 22 ? xmlEsc(ev.title).slice(0, 21) + '…' : xmlEsc(ev.title);
+  const overlay = `<svg width="1200" height="675" xmlns="http://www.w3.org/2000/svg">
+    <defs>
+      <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0" stop-color="#080a10" stop-opacity="0.35"/><stop offset="1" stop-color="#080a10" stop-opacity="0.75"/>
+      </linearGradient>
+      <radialGradient id="glow" cx="0.15" cy="0.1" r="0.9">
+        <stop offset="0" stop-color="${accent}" stop-opacity="0.5"/><stop offset="1" stop-color="${accent}" stop-opacity="0"/>
+      </radialGradient>
+    </defs>
+    <rect width="1200" height="675" fill="url(#shade)"/>
+    <rect width="1200" height="675" fill="url(#glow)"/>
+    <text x="600" y="322" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="62" font-weight="600" fill="#f4f6fb" text-anchor="middle">${title}</text>
+    <text x="600" y="394" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="26" fill="#c6cede" text-anchor="middle">官方暂未发布活动图 · 时间见卡片</text>
+  </svg>`;
+  let base;
+  if (fallback && DISCOVER) {
+    try {
+      const r = await fetch(fallback, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(20000) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      base = await sharp(Buffer.from(await r.arrayBuffer())).resize(1200, 675, { fit: 'cover' }).blur(30)
+        .modulate({ brightness: 0.55, saturation: 0.7, hue: (parseInt(hash.slice(0, 2), 16) % 70) - 35 }).toBuffer();
+    } catch { base = null; }
+  }
+  if (!base) {
+    const bg = `<svg width="1200" height="675" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#141a26"/><stop offset="1" stop-color="#241f33"/></linearGradient></defs><rect width="1200" height="675" fill="url(#g)"/></svg>`;
+    base = await sharp(Buffer.from(bg)).png().toBuffer();
+  }
+  fs.writeFileSync(dest, await sharp(base).composite([{ input: Buffer.from(overlay) }]).webp({ quality: 84 }).toBuffer());
+  return 'assets/' + file;
+}
+
+async function saveSRACover(ev, accent) {
+  const src = ev.cover;
+  if (!src) return sraPlaceholder(ev, accent || '#e8c37a', ev.fallback);
+  const hash = crypto.createHash('sha1').update(src).digest('hex').slice(0, 10);
+  const file = `sra-${ev.game}-${hash}.webp`;
+  const dest = path.join(ASSETS, file);
+  if (fs.existsSync(dest)) return 'assets/' + file;
+  if (!DISCOVER) return sraPlaceholder(ev, accent || '#e8c37a', ev.fallback);
+  try {
+    const ref = /hdslb|bilibili/.test(src) ? 'https://www.bilibili.com/'
+      : /kurobbs|kuro/.test(src) ? 'https://www.kurobbs.com/'
+      : /mihoyo|hoyoverse/.test(src) ? 'https://www.mihoyo.com/'
+      : 'https://starrailassistant.top/';
+    const r = await fetch(src, { headers: { 'User-Agent': UA, Referer: ref }, signal: AbortSignal.timeout(20000) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const buf = Buffer.from(await r.arrayBuffer());
+    const meta = await sharp(buf).metadata();
+    let out;
+    if (meta.width / meta.height >= 1.2) {
+      out = await sharp(buf).resize(1200, 675, { fit: 'cover', position: 'attention' }).webp({ quality: 80 }).toBuffer();
+    } else {
+      // 竖图/长图：模糊底 + 完整居中原图，避免裁掉标题
+      const bg = await sharp(buf).resize(1200, 675, { fit: 'cover' }).blur(28).modulate({ brightness: 0.5, saturation: 0.85 }).toBuffer();
+      const fg = await sharp(buf).resize({ height: 675, withoutEnlargement: true }).toBuffer();
+      const fm = await sharp(fg).metadata();
+      out = await sharp(bg).composite([{ input: fg, left: Math.round((1200 - fm.width) / 2), top: 0 }]).webp({ quality: 80 }).toBuffer();
+    }
+    fs.writeFileSync(dest, out);
+    return 'assets/' + file;
+  } catch (e) {
+    console.warn('  SRA 封面下载失败', ev.title, e.message);
+    return sraPlaceholder(ev, accent || '#e8c37a', ev.fallback);
+  }
+}
+
 // ---------- 归类 ----------
 const LONG_MS = 21 * 864e5;
 function fmt(ms) {
@@ -244,7 +398,7 @@ function buildGame(g, allEvents) {
     if (NOW < e0) short.push(ev);
     else if (e0 > NOW - 21 * 864e5) ended.push(ev);
   }
-  short.sort(evSort);
+  short.sort(mainSort);
   folded.sort((a, b) => +new Date(a.e) - +new Date(b.e));
   ended.sort((a, b) => +new Date(b.e) - +new Date(a.e));
   const toCard = e => ({ t: e.title, img: e.img || '', s: e.s, e: e.e, d: e.desc || '', fit: e.fit, pos: e.pos, st: e.st, pv: e.pv });
@@ -262,7 +416,7 @@ function buildGame(g, allEvents) {
     }
     notes.push({ t: n.t, d: n.d, s: n.s });
   }
-  short.sort(evSort);
+  short.sort(mainSort);
   const myPools = banners.filter(b => b.game === g.id && +new Date(b.e) > NOW);
   const livePools = myPools.filter(b => +new Date(b.s) <= NOW);
   const soonPools = myPools.filter(b => +new Date(b.s) > NOW).sort((a, b) => +new Date(a.s) - +new Date(b.s));
@@ -299,6 +453,23 @@ if (DISCOVER) {
       const pv = findPreview(it, g);
       if (pv) autoPreviews.push(pv);
     }
+  }
+}
+
+// SRA 时间表：补漏 + 校正
+console.log('拉取 SRA 活动时间表…');
+for (const g of games) {
+  const j = await loadSRA(g);
+  if (!j) continue;
+  const { added, fixed } = mergeSRA(j, g, allEvents);
+  for (const f of fixed) {
+    console.log(`  ~ 校正 ${g.name}：${f.title} ${fmt(+new Date(f.from[0]))}–${fmt(+new Date(f.from[1]))} → ${fmt(+new Date(f.to[0]))}–${fmt(+new Date(f.to[1]))}`);
+  }
+  for (const ev of added) {
+    ev.img = await saveSRACover(ev, g.accent);
+    if (!ev.img) { console.warn(`  ${g.name}: 跳过无图条目 ${ev.title}`); continue; }
+    allEvents.push(ev);
+    console.log(`  + SRA 新活动 ${g.name}：${ev.title}（${fmt(+new Date(ev.s))} – ${fmt(+new Date(ev.e))}）`);
   }
 }
 
@@ -360,3 +531,5 @@ fs.writeFileSync(path.join(ROOT, 'standalone.html'), standalone);
 
 fs.writeFileSync(path.join(DATA_DIR, 'last-build.json'), JSON.stringify({ at: new Date().toISOString(), data }, null, 1));
 console.log(`完成：${dateStr}，${data.reduce((a, g) => a + g.events.length, 0)} 个进行中/即将开始，${data.reduce((a, g) => a + g.folded.length, 0)} 个整版本，${data.reduce((a, g) => a + g.ended.length, 0)} 个已结束`);
+
+
