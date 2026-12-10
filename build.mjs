@@ -224,7 +224,8 @@ function buildGame(g, allEvents) {
   for (const e of mine) {
     const s = +new Date(e.s), en = +new Date(e.e);
     const dur = en - s;
-    if (dur > LONG_MS || e.st) {
+    // main:true 的活动即使跨月也留在主列表（如 3.4 茶话会）
+    if (!e.main && (dur > LONG_MS || e.st)) {
       if (en > NOW) folded.push(e);
       else if (en > NOW - 21 * 864e5) ended.push(e);
     } else if (en < NOW) {
