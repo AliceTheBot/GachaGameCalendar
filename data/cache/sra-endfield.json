@@ -1,5 +1,5 @@
 {
- "at": "2026-12-24T01:05:06.554Z",
+ "at": "2026-12-25T01:00:58.017Z",
  "version": "1.7",
  "versionName": "穿越甚大蘑境与你相逢",
  "startTime": "2026-11-25T07:00:00",
@@ -13,30 +13,6 @@
    "startTime": "2026-11-25T07:00:00",
    "endTime": "2027-01-07T05:59:59",
    "cover": "https://data.akedata.wiki/public/images/assets/beyond/dynamicassets/gameplay/ui/sprites/activity/bg_activity_tab_char_guide_sweetpie.png"
-  },
-  {
-   "name": "作战演练",
-   "kind": "干员试用活动",
-   "description": "",
-   "startTime": "2026-11-25T07:00:00",
-   "endTime": "2026-12-23T11:59:59",
-   "cover": "https://data.akedata.wiki/public/images/assets/beyond/dynamicassets/gameplay/ui/sprites/activity/activity_tab_character_trial_sweetpie.png"
-  },
-  {
-   "name": "漫野探奇签到",
-   "kind": "限时签到",
-   "description": "参与签到累计可领取漫野探奇寻访凭证×5等丰富奖励。",
-   "startTime": "2026-11-25T07:00:00",
-   "endTime": "2026-12-23T11:59:59",
-   "cover": "https://data.akedata.wiki/public/images/assets/beyond/dynamicassets/gameplay/ui/sprites/activity/bg_activity_tab_char_sign_sweetpie.png"
-  },
-  {
-   "name": "蘑菇！蕈类！真菌！",
-   "kind": "引入活动",
-   "description": "走进尘封已久的水坝，一个奇妙国度，我们的，甜蜜的……甜蜜的！甜蜜的！世界！",
-   "startTime": "2026-11-25T07:00:00",
-   "endTime": "2026-12-23T11:59:59",
-   "cover": "https://data.akedata.wiki/public/images/assets/beyond/dynamicassets/gameplay/ui/sprites/activity/activity_tab_bg_guide_dam.png"
   },
   {
    "name": "阵列建设：旧伤弥合",
@@ -71,6 +47,14 @@
    "cover": "https://data.akedata.wiki/public/images/assets/beyond/dynamicassets/gameplay/ui/sprites/activity/bg_activity_tab_double_assault_v2.png"
   },
   {
+   "name": "分拣吧！管礼员",
+   "kind": "趣味活动",
+   "description": "前往网页活动，对传送带上的礼盒进行分拣，体验不同关卡，可领取【嵌晶玉】×300、【折金票】活动奖励。",
+   "startTime": "2026-12-23T12:00:00",
+   "endTime": "2027-01-07T05:59:59",
+   "cover": "https://web.hycdn.cn/upload/image/20261221/bbe5d96ab2135af1082b40791cb20810.jpg"
+  },
+  {
    "name": "理智补给",
    "kind": "限时活动",
    "description": "",
@@ -79,16 +63,5 @@
    "cover": "https://data.akedata.wiki/public/images/assets/beyond/dynamicassets/gameplay/ui/sprites/activity/activity_tab_bg_stamina.png"
   }
  ],
- "pools": [
-  {
-   "name": "锻砧、行囊与蜜糖",
-   "type": "特许寻访",
-   "startTime": "2026-11-25T07:00:00",
-   "endTime": "2026-12-23T11:59:59",
-   "cover": "https://data.akedata.wiki/public/images/assets/beyond/dynamicassets/gameplay/ui/sprites/charremoteicon/icon_chr_0040_sweetpie.png",
-   "upCharacters": [
-    "小刻"
-   ]
-  }
- ]
+ "pools": []
 }
