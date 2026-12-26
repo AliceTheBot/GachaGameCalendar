@@ -1,5 +1,5 @@
 {
- "at": "2026-12-25T01:01:00.716Z",
+ "at": "2026-12-26T00:50:27.286Z",
  "data": [
   {
    "id": "genshin",
@@ -252,11 +252,6 @@
      "img": "assets/sr-rongrong.webp"
     },
     {
-     "n": "异器盈界",
-     "time": "12/11 04:00 – 12/23 03:59",
-     "img": "assets/auto-starrail-87129ea0.webp"
-    },
-    {
      "n": "位面分裂",
      "time": "11/23 04:00 – 12/07 03:59",
      "img": "assets/sr-weimian-1123.webp"
@@ -271,6 +266,14 @@
    "mid": 1636034895,
    "logo": "assets/logo-zzz.webp",
    "events": [
+    {
+     "t": "绝区零 3.5 版本前瞻",
+     "img": "assets/pv-zzz-aa6aaea9.webp",
+     "s": "2026-12-27T11:30:00.000Z",
+     "e": "2026-12-30T20:00:00.000Z",
+     "d": "官方前瞻特别节目，直播结束后整理情报。",
+     "pv": "2026-12-30T11:30:00.000Z"
+    },
     {
      "t": "满格音浪大作战",
      "img": "assets/auto-zzz-b17727b7.webp",
