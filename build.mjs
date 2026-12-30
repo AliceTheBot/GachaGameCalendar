@@ -1,5 +1,7 @@
-// 每周构建：抓官方动态 → 合并人工数据 → 生成 index.html
-// 用法：node build.mjs [--no-discover]
+// 每天构建：活动数据来自 SRA 公共 API → 生成 index.html
+// 用法：node build.mjs [--no-discover] [--with-local]
+//   默认「仅 API 模式」：活动只读 SRA API，没封面的活动不展示
+//   --with-local：恢复旧流程（curated + B 站动态 + 人工兜底，SRA 仅补漏校正）
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -27,6 +29,7 @@ const mainSort = (a, b) => {
 };
 const DISCOVER = !process.argv.includes('--no-discover');
 const AUTO_ONLY = process.argv.includes('--auto-only');
+const API_ONLY = !process.argv.includes('--with-local');
 const OUT_ARG = process.argv.indexOf('--out');
 const OUT_NAME = OUT_ARG > -1 ? process.argv[OUT_ARG + 1] : null;
 
@@ -36,7 +39,7 @@ fs.mkdirSync(ASSETS, { recursive: true });
 const games = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'games.json'), 'utf8')).filter(g => g.off !== true);
 const curatedRaw = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'curated.json'), 'utf8'));
 const bannersRaw = JSON.parse(fs.readFileSync(path.join(DATA_DIR, 'banners.json'), 'utf8'));
-const curated = AUTO_ONLY ? { events: [], notes: [] } : curatedRaw;
+const curated = (AUTO_ONLY || API_ONLY) ? { events: [], notes: [] } : curatedRaw;
 const banners = AUTO_ONLY ? [] : bannersRaw;
 const previewsPath = path.join(DATA_DIR, 'previews.json');
 const previews = (!AUTO_ONLY && fs.existsSync(previewsPath)) ? JSON.parse(fs.readFileSync(previewsPath, 'utf8')) : [];
@@ -287,61 +290,63 @@ function mergeSRA(j, g, allEvents) {
   return { added, fixed };
 }
 
-const xmlEsc = s => String(s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&apos;' }[c]));
-
-// 没有官方封面时，用版本主视觉做「模糊底 + 活动名」占位卡，避免多张卡复用同一张图
-async function sraPlaceholder(ev, accent, fallback) {
-  const hash = crypto.createHash('sha1').update('ph2' + ev.game + ev.title + (fallback || '')).digest('hex').slice(0, 10);
-  const file = `sra-${ev.game}-ph-${hash}.webp`;
-  const dest = path.join(ASSETS, file);
-  if (fs.existsSync(dest)) return 'assets/' + file;
-  const title = xmlEsc(ev.title).length > 22 ? xmlEsc(ev.title).slice(0, 21) + '…' : xmlEsc(ev.title);
-  const overlay = `<svg width="1200" height="675" xmlns="http://www.w3.org/2000/svg">
-    <defs>
-      <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="#080a10" stop-opacity="0.35"/><stop offset="1" stop-color="#080a10" stop-opacity="0.75"/>
-      </linearGradient>
-      <radialGradient id="glow" cx="0.15" cy="0.1" r="0.9">
-        <stop offset="0" stop-color="${accent}" stop-opacity="0.5"/><stop offset="1" stop-color="${accent}" stop-opacity="0"/>
-      </radialGradient>
-    </defs>
-    <rect width="1200" height="675" fill="url(#shade)"/>
-    <rect width="1200" height="675" fill="url(#glow)"/>
-    <text x="600" y="322" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="62" font-weight="600" fill="#f4f6fb" text-anchor="middle">${title}</text>
-    <text x="600" y="394" font-family="Microsoft YaHei, Noto Sans CJK SC, sans-serif" font-size="26" fill="#c6cede" text-anchor="middle">官方暂未发布活动图 · 时间见卡片</text>
-  </svg>`;
-  let base;
-  if (fallback && DISCOVER) {
-    try {
-      const r = await fetch(fallback, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(20000) });
-      if (!r.ok) throw new Error('HTTP ' + r.status);
-      base = await sharp(Buffer.from(await r.arrayBuffer())).resize(1200, 675, { fit: 'cover' }).blur(30)
-        .modulate({ brightness: 0.55, saturation: 0.7, hue: (parseInt(hash.slice(0, 2), 16) % 70) - 35 }).toBuffer();
-    } catch { base = null; }
+// 仅 API 模式：API 里的每条活动都直接用（不套常驻轮换/时长过滤），按页面窗口过滤
+function sraActivities(j, g) {
+  const out = [];
+  for (const a of j.activities || []) {
+    const title = String(a.name || '').trim();
+    if (!title || title.length < 2) continue;
+    const s = +sraTime(a.startTime), e = +sraTime(a.endTime);
+    if (!s || !e || Number.isNaN(s) || Number.isNaN(e) || e <= s) continue;
+    if (e < NOW - 21 * 864e5 || s > NOW + 35 * 864e5) continue;
+    if (e - s > 180 * 864e5) continue; // 超过半年的多半是常驻/新手长期项，不算限时活动
+    out.push({
+      game: g.id, title, s: iso(s), e: iso(e), desc: cleanDesc(a.description) || '',
+      cover: a.cover || '', sra: true, auto: true,
+    });
   }
-  if (!base) {
-    const bg = `<svg width="1200" height="675" xmlns="http://www.w3.org/2000/svg"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#141a26"/><stop offset="1" stop-color="#241f33"/></linearGradient></defs><rect width="1200" height="675" fill="url(#g)"/></svg>`;
-    base = await sharp(Buffer.from(bg)).png().toBuffer();
-  }
-  fs.writeFileSync(dest, await sharp(base).composite([{ input: Buffer.from(overlay) }]).webp({ quality: 84 }).toBuffer());
-  return 'assets/' + file;
+  return out;
 }
 
-async function saveSRACover(ev, accent) {
+// 版本号以 API 为准；写回 games.json 在构建末尾统一做
+let gamesDirty = false;
+function syncVersion(g, j) {
+  if (!j || !j.version) return;
+  const ver = j.versionName ? `${j.version}「${j.versionName}」` : String(j.version);
+  if (g.version === ver) return;
+  console.log(`  ~ 版本 ${g.name}：${g.version} → ${ver}`);
+  g.version = ver;
+  gamesDirty = true;
+}
+
+// 没有封面或下载/转换失败一律返回空，活动直接隐藏（不生成占位图）
+async function saveSRACover(ev) {
   const src = ev.cover;
-  if (!src) return sraPlaceholder(ev, accent || '#e8c37a', ev.fallback);
+  if (!src) return '';
   const hash = crypto.createHash('sha1').update(src).digest('hex').slice(0, 10);
   const file = `sra-${ev.game}-${hash}.webp`;
   const dest = path.join(ASSETS, file);
   if (fs.existsSync(dest)) return 'assets/' + file;
-  if (!DISCOVER) return sraPlaceholder(ev, accent || '#e8c37a', ev.fallback);
+  if (!DISCOVER) return '';
   try {
     const ref = /hdslb|bilibili/.test(src) ? 'https://www.bilibili.com/'
       : /kurobbs|kuro/.test(src) ? 'https://www.kurobbs.com/'
       : /mihoyo|hoyoverse/.test(src) ? 'https://www.mihoyo.com/'
       : 'https://starrailassistant.top/';
-    const r = await fetch(src, { headers: { 'User-Agent': UA, Referer: ref }, signal: AbortSignal.timeout(20000) });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
+    // 有的 CDN 带 Referer 反而 403：先按来源带 Referer，失败再不带 Referer 重试
+    let r = null, lastErr = null;
+    for (const h of [{ 'User-Agent': UA, Referer: ref }, { 'User-Agent': UA }]) {
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          r = await fetch(src, { headers: h, signal: AbortSignal.timeout(25000) });
+          if (r.ok) break;
+          lastErr = new Error('HTTP ' + r.status);
+          r = null;
+        } catch (e) { lastErr = e; r = null; }
+      }
+      if (r) break;
+    }
+    if (!r) throw lastErr || new Error('fetch failed');
     const buf = Buffer.from(await r.arrayBuffer());
     const meta = await sharp(buf).metadata();
     let out;
@@ -358,7 +363,7 @@ async function saveSRACover(ev, accent) {
     return 'assets/' + file;
   } catch (e) {
     console.warn('  SRA 封面下载失败', ev.title, e.message);
-    return sraPlaceholder(ev, accent || '#e8c37a', ev.fallback);
+    return '';
   }
 }
 
@@ -434,42 +439,63 @@ function buildGame(g, allEvents) {
 }
 
 // ---------- 主流程 ----------
-console.log('抓取官方动态…');
 const allEvents = curated.events.slice();
 const autoPreviews = [];
-if (DISCOVER) {
+if (API_ONLY) {
+  console.log('仅从 SRA 公共 API 读取活动…');
   for (const g of games) {
-    const items = await loadPosts(g);
-    const extra = discover(items, g, allEvents);
-    for (const ev of extra) {
-      ev.img = await saveCover(ev);
-      if (!ev.img) continue;
-      ev.s = iso(+new Date(ev.s));
-      ev.e = iso(+new Date(ev.e));
+    const j = await loadSRA(g);
+    if (!j) { console.warn(`  ${g.name}: 无 API 数据，跳过`); continue; }
+    syncVersion(g, j);
+    const list = sraActivities(j, g);
+    let shown = 0;
+    for (const ev of list) {
+      if (!ev.cover) continue; // 没图的活动不展示
+      ev.img = await saveSRACover(ev);
+      if (!ev.img) { console.warn(`  ${g.name}: 跳过无图条目 ${ev.title}`); continue; }
       allEvents.push(ev);
-      console.log(`  + 新活动 ${g.name}：${ev.title}（${fmt(+new Date(ev.s))} – ${fmt(+new Date(ev.e))}）`);
+      shown++;
+      console.log(`  + ${g.name}：${ev.title}（${fmt(+new Date(ev.s))} – ${fmt(+new Date(ev.e))}）`);
     }
-    for (const it of items) {
-      const pv = findPreview(it, g);
-      if (pv) autoPreviews.push(pv);
+    console.log(`  ${g.name}: API 窗口内 ${list.length} 条，有图展示 ${shown} 条`);
+  }
+} else {
+  console.log('抓取官方动态…');
+  if (DISCOVER) {
+    for (const g of games) {
+      const items = await loadPosts(g);
+      const extra = discover(items, g, allEvents);
+      for (const ev of extra) {
+        ev.img = await saveCover(ev);
+        if (!ev.img) continue;
+        ev.s = iso(+new Date(ev.s));
+        ev.e = iso(+new Date(ev.e));
+        allEvents.push(ev);
+        console.log(`  + 新活动 ${g.name}：${ev.title}（${fmt(+new Date(ev.s))} – ${fmt(+new Date(ev.e))}）`);
+      }
+      for (const it of items) {
+        const pv = findPreview(it, g);
+        if (pv) autoPreviews.push(pv);
+      }
     }
   }
-}
 
-// SRA 时间表：补漏 + 校正
-console.log('拉取 SRA 活动时间表…');
-for (const g of games) {
-  const j = await loadSRA(g);
-  if (!j) continue;
-  const { added, fixed } = mergeSRA(j, g, allEvents);
-  for (const f of fixed) {
-    console.log(`  ~ 校正 ${g.name}：${f.title} ${fmt(+new Date(f.from[0]))}–${fmt(+new Date(f.from[1]))} → ${fmt(+new Date(f.to[0]))}–${fmt(+new Date(f.to[1]))}`);
-  }
-  for (const ev of added) {
-    ev.img = await saveSRACover(ev, g.accent);
-    if (!ev.img) { console.warn(`  ${g.name}: 跳过无图条目 ${ev.title}`); continue; }
-    allEvents.push(ev);
-    console.log(`  + SRA 新活动 ${g.name}：${ev.title}（${fmt(+new Date(ev.s))} – ${fmt(+new Date(ev.e))}）`);
+  // SRA 时间表：补漏 + 校正
+  console.log('拉取 SRA 活动时间表…');
+  for (const g of games) {
+    const j = await loadSRA(g);
+    if (!j) continue;
+    syncVersion(g, j);
+    const { added, fixed } = mergeSRA(j, g, allEvents);
+    for (const f of fixed) {
+      console.log(`  ~ 校正 ${g.name}：${f.title} ${fmt(+new Date(f.from[0]))}–${fmt(+new Date(f.from[1]))} → ${fmt(+new Date(f.to[0]))}–${fmt(+new Date(f.to[1]))}`);
+    }
+    for (const ev of added) {
+      ev.img = await saveSRACover(ev);
+      if (!ev.img) { console.warn(`  ${g.name}: 跳过无图条目 ${ev.title}`); continue; }
+      allEvents.push(ev);
+      console.log(`  + SRA 新活动 ${g.name}：${ev.title}（${fmt(+new Date(ev.s))} – ${fmt(+new Date(ev.e))}）`);
+    }
   }
 }
 
@@ -482,6 +508,14 @@ for (const p of autoPreviews) {
   p.img = await saveWide(p);
   previews.push(p);
   console.log(`  + 前瞻 ${p.title}（${fmt(+new Date(p.iso))}）`);
+}
+
+// 版本号写回 data/games.json（--auto-only 预览模式不写）
+if (gamesDirty && !AUTO_ONLY) {
+  const gFile = path.join(DATA_DIR, 'games.json');
+  const raw = JSON.parse(fs.readFileSync(gFile, 'utf8'));
+  for (const r of raw) { const g = games.find(x => x.id === r.id); if (g) r.version = g.version; }
+  fs.writeFileSync(gFile, JSON.stringify(raw, null, 2) + '\n');
 }
 
 const data = games.map(g => buildGame(g, allEvents));
@@ -531,5 +565,3 @@ fs.writeFileSync(path.join(ROOT, 'standalone.html'), standalone);
 
 fs.writeFileSync(path.join(DATA_DIR, 'last-build.json'), JSON.stringify({ at: new Date().toISOString(), data }, null, 1));
 console.log(`完成：${dateStr}，${data.reduce((a, g) => a + g.events.length, 0)} 个进行中/即将开始，${data.reduce((a, g) => a + g.folded.length, 0)} 个整版本，${data.reduce((a, g) => a + g.ended.length, 0)} 个已结束`);
-
-

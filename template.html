@@ -315,7 +315,7 @@
 
   <footer class="src">
     <div class="foot-date">（更新于 __DATE__）</div>
-    说明：时间均为游戏服务器时间（UTC+8）。活动配图取自各游戏 B 站官方动态；活动时间以官方动态与版本公告为准。<br />
+    说明：时间均为游戏服务器时间（UTC+8）。活动数据（含版本号）来自 SRA 公共活动时间表（starrailassistant.top），暂无封面的活动不展示；卡池与前瞻直播为人工维护。<br />
     榜单由本地页面生成，剩余时间按当前系统时间实时计算。
   </footer>
 </div>
@@ -409,7 +409,7 @@ function poolRow(p){
 function render(){
   const tabs=$("#tabs"), panels=$("#panels");
   tabs.innerHTML = DATA.map(g=>{
-    const n=g.events.filter(ev=>Date.now()<new Date(ev.e).getTime()).length;
+    const n=g.events.filter(ev=>Date.now()<new Date(ev.e).getTime()).length+(g.folded||[]).length+(g.ended||[]).length;
     return `<button class="tab${g.id===current?" on":""}" data-id="${g.id}" style="--accent:${g.accent}">
       ${g.name}<span class="n">${n}</span></button>`;
   }).join("");

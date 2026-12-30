@@ -2,14 +2,14 @@
   {
     "id": "genshin",
     "name": "原神",
-    "version": "7.2「坏灭肇始之时」",
+    "version": "7.3「她所眷爱的世界」",
     "accent": "#e8c37a",
     "mid": 401742377
   },
   {
     "id": "starrail",
     "name": "星穹铁道",
-    "version": "4.7「此刻，将群星付之一笑」",
+    "version": "4.8「来自胶卷的旅客」",
     "accent": "#9b8cff",
     "mid": 1340190821
   },
@@ -23,14 +23,14 @@
   {
     "id": "wuwa",
     "name": "鸣潮",
-    "version": "3.8「旧梦凋零的百合」",
+    "version": "4.0「归于暮乡的旧痂」",
     "accent": "#59d6e0",
     "mid": 1955897084
   },
   {
     "id": "endfield",
     "name": "终末地",
-    "version": "2.0「穿越甚大蘑境与你相逢」",
+    "version": "1.7「穿越甚大蘑境与你相逢」",
     "accent": "#7fc9a6",
     "mid": 1265652806
   },
